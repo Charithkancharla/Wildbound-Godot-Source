@@ -38,6 +38,7 @@ var notice_time := 0.0
 var next_ember := 0.0
 var impact_time := 0.0
 var impact_at := Vector2.ZERO
+var show_campaign_exit := true
 var pending_strike: Tween
 var painted_map := Sprite2D.new()
 var world := Node2D.new()
@@ -207,7 +208,7 @@ func _process(delta: float) -> void:
 			partner.position = _clamp_field(partner.position.move_toward(goal, (570.0 if partner.strike_time > 0 else 255.0) * delta))
 		if absf(difference.x) > 12.0 and partner.strike_time <= 0:
 			partner.direction = signf(difference.x)
-	if partner_id == "cindlet":
+	if partner_id == "cindlet" and partner.visible:
 		next_ember -= delta
 		if next_ember <= 0.0:
 			next_ember = 0.12 if partner.walking else 0.24
@@ -390,7 +391,7 @@ func _draw() -> void:
 		var front := partner.position + partner.strike_direction * 20.0 - Vector2(0, 31)
 		draw_line(tail, front, Color(1.0, 0.43, 0.13, energy * 0.42), 10.0, true)
 		draw_line(tail.lerp(front, 0.28), front, Color(1.0, 0.76, 0.34, energy * 0.73), 3.0, true)
-	if quest == Quest.CLEAR and chapter < Campaign.CHAPTERS.size() - 1:
+	if show_campaign_exit and quest == Quest.CLEAR and chapter < Campaign.CHAPTERS.size() - 1:
 		var route := Campaign.EXIT + Vector2(0, -31 + sin(time * 4.0) * 4.0)
 		draw_colored_polygon(PackedVector2Array([route + Vector2(0,-12), route + Vector2(9,0), route + Vector2(0,12), route + Vector2(-9,0)]), GOLD)
 		draw_arc(Campaign.EXIT, 24, 0, TAU, 32, Color(0.93,0.73,0.39,0.5), 2.0, true)

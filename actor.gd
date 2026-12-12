@@ -4,6 +4,7 @@ extends Node2D
 var poses: Array[Texture2D] = []
 var visual := Sprite2D.new()
 var grounded := true
+var hovering := false
 var phase := 0.0
 var walk_length := 92.0
 var walking := false
@@ -46,6 +47,7 @@ func _refresh() -> void:
 	visual.flip_h = direction < 0
 	visual.scale = Vector2(base_scale * (1.0 - breath + attack * 0.13), base_scale * (1.0 + breath))
 	var jump := (absf(sin(phase)) * hop_height if walking else sin(phase) * 1.4) + attack * 9.0
+	if hovering: jump += 10.0 + sin(phase*1.7)*6.0
 	visual.position = Vector2(-texture.get_width() * visual.scale.x * 0.5, -texture.get_height() * visual.scale.y - jump)
 	visual.position += strike_direction * attack * 31.0
 	visual.rotation = direction * (sin(phase) * 0.026 if walking else 0.0) + attack * strike_direction.x * 0.13
