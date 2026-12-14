@@ -2,6 +2,10 @@ extends Node2D
 
 const Actor = preload("res://actor.gd")
 const Soundscape = preload("res://scripts/soundscape.gd")
+const Signatures = preload("res://scripts/signatures.gd")
+const TrailWorld = preload("res://scripts/trail_world.gd")
+const AnimeArt = preload("res://scripts/anime_art.gd")
+const VisualArt = preload("res://scripts/visual_art.gd")
 const Campaign = preload("res://scripts/campaign.gd")
 const Wilderness = preload("res://scripts/wilderness.gd")
 const Checkpoint = preload("res://scripts/checkpoint.gd")
@@ -32,26 +36,29 @@ var tick := 0.0
 var won := false
 var ready_to_play := false
 var sound := Soundscape.new()
+var target_effects := Signatures.TargetEffects.new()
+var casts := {}
+var signature_tip := Label.new()
 
 func _ready() -> void:
+ get_window().title = "Wildbound | Cinematic Edition"
  var saved := str(Checkpoint.new().read_checkpoint().get("partner","cindlet"))
  if not _companion_data(saved).is_empty():
   active_partner = saved
  add_child(sound)
  sound.set_ambience("wind")
- var map := Sprite2D.new()
- map.texture = preload("res://art/regions/hollow.jpg")
- map.centered = false
- map.scale = Vector2(1152,768) / map.texture.get_size()
- map.z_index = -4
- add_child(map)
+ var terrain := TrailWorld.new()
+ add_child(terrain)
  players.y_sort_enabled = true
  add_child(players)
+ terrain.attach_to(players)
+ terrain.configure_room(1)
  players.add_child(monster)
  monster.configure(_poses(["creatures/crystmole"]),104)
  monster.position = FOE
  monster.hide()
  var ui := CanvasLayer.new()
+ ui.layer = 3
  add_child(ui)
  panel.position = Vector2(20,20)
  panel.size = Vector2(508,119)
@@ -75,6 +82,8 @@ func _ready() -> void:
  _button(panel,"Back",Vector2(396,47),_exit_game)
  tip.position = Vector2(16,87)
  panel.add_child(tip)
+ signature_tip.position = Vector2(16,111)
+ panel.add_child(signature_tip)
  multiplayer.peer_connected.connect(_player_joined)
  multiplayer.peer_disconnected.connect(_player_left)
  multiplayer.connected_to_server.connect(_connected)
@@ -113,7 +122,8 @@ func _button(root: Node, title: String, at: Vector2, callback: Callable) -> void
 func _poses(paths: Array) -> Array[Texture2D]:
  var result: Array[Texture2D] = []
  for path in paths:
-  result.append(load("res://art/" + path + ".png"))
+  var alternate := AnimeArt.alternate_pose(str(path).get_file())
+  result.append(alternate if alternate != null else load("res://art/" + path + ".png"))
  return result
 
 func host_game(port: int = PORT) -> Error:
@@ -161,7 +171,7 @@ func _player_joined(id: int) -> void:
  if not multiplayer.is_server():
   return
  var slot := peers.size()
- peers[id] = {"at":Vector2(228+slot*105,500),"face":1.0,"moving":false,"motion":Vector2.ZERO,"hp":100,"wait":0.0,"companion":"cindlet"}
+ peers[id] = {"at":Vector2(228+slot*105,500),"face":1.0,"moving":false,"motion":Vector2.ZERO,"hp":100,"wait":0.0,"signature_wait":0.0,"guard":0.0,"companion":"cindlet"}
  if peers.size() == 2:
   _round_reset()
 
@@ -176,6 +186,8 @@ func _round_reset() -> void:
  enemy_hp = 250
  enemy_clock = 2.6
  ward = 0.0
+ target_effects.clear()
+ casts.clear()
  won = false
  ready_to_play = true
  var slot := 0
@@ -184,10 +196,16 @@ func _round_reset() -> void:
   peers[id].at = Vector2(228 + slot * 105,500)
   peers[id].motion = Vector2.ZERO
   peers[id].wait = 0.0
+  peers[id].signature_wait = 0.0
+  peers[id].guard = 0.0
   slot += 1
 
 func _process(delta: float) -> void:
  spark = maxf(0.0,spark-delta)
+ for id in casts.keys():
+  casts[id].time -= delta
+  if casts[id].time <= 0.0:
+   casts.erase(id)
  if not multiplayer.multiplayer_peer is ENetMultiplayerPeer:
   _refresh()
   return
@@ -229,6 +247,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
  var command := ""
  match event.physical_keycode:
   KEY_SPACE: command = "strike"
+  KEY_F: command = "signature"
   KEY_E: command = "ward"
   KEY_R: command = "replay"
  if command.is_empty() or not ready_to_play:
@@ -257,14 +276,53 @@ func _command(id: int, action: String) -> void:
   ward = 5.0
   _cue.rpc("ward")
   return
- if action != "strike" or player.at.distance_to(FOE) > 173:
-  return
- player.wait = .7
- enemy_hp = maxi(0,enemy_hp-(33 if ward > 0 else 21))
- _hit.rpc(id)
+ if action == "signature":
+  _cast_signature(id, player)
+ elif action == "strike" and player.at.distance_to(FOE) <= 173.0:
+  player.wait = 0.7
+  var info := _companion_data(player.companion)
+  _damage_boss(_strike_power(roundi(int(info.power) * 0.8), info.element))
+  _hit.rpc(id)
+
+func _strike_power(power: int, element: String) -> int:
+ return Signatures.damage(power, element, "Stone") + target_effects.take_mark() + (12 if ward > 0 else 0)
+
+func _damage_boss(power: int) -> void:
+ enemy_hp = maxi(0, enemy_hp - power)
  if enemy_hp == 0:
   won = true
+  target_effects.clear()
   host_status = "Hunt complete. The host can press R to replay."
+
+func _cast_signature(id: int, player: Dictionary) -> void:
+ if player.signature_wait > 0.0: return
+ var move: Dictionary = Signatures.MOVES[player.companion]
+ var in_reach: bool = player.at.distance_to(FOE) <= float(move.reach)
+ if not in_reach and not Signatures.defensive(move): return
+ if not in_reach and move.effect == Signatures.Effect.MEND and player.hp >= 100: return
+ player.wait = 0.5
+ player.signature_wait = float(move.cooldown)
+ match move.effect:
+  Signatures.Effect.GUARD: player.guard = float(move.extra)
+  Signatures.Effect.MEND: player.hp = mini(100, player.hp + int(move.extra))
+ if in_reach:
+  _damage_boss(_strike_power(int(move.power), _companion_data(player.companion).element))
+  if not won:
+   target_effects.apply(move)
+   if move.effect == Signatures.Effect.STAGGER:
+    enemy_clock += float(move.extra)
+ _signature_cast.rpc(id, player.companion, player.at, in_reach)
+
+@rpc("authority","call_local","reliable")
+func _signature_cast(id: int, form: String, at: Vector2, hit_boss: bool) -> void:
+ var move: Dictionary = Signatures.MOVES[form]
+ var origin: Vector2 = companions[id].position if companions.has(id) and not Signatures.defensive(move) else at
+ casts[id] = {"move":move, "time":Signatures.CAST_DURATION, "at":origin, "element":_companion_data(form).element}
+ sound.play("ward" if Signatures.defensive(move) else "dash")
+ if hit_boss:
+  monster.flash_time = 0.24
+  if companions.has(id):
+   companions[id].hit(FOE - companions[id].position)
 
 @rpc("authority","call_local","reliable")
 func _hit(id: int) -> void:
@@ -282,7 +340,11 @@ func _simulate(delta: float) -> void:
  if not ready_to_play or won:
   return
  ward = maxf(0.0,ward-delta)
- enemy_clock -= delta
+ var burned := target_effects.tick(delta)
+ if burned > 0:
+  _damage_boss(burned)
+  if won: return
+ enemy_clock -= delta * (0.52 if target_effects.snare > 0.0 else 1.0)
  var pulse := enemy_clock <= 0.0
  if pulse:
   enemy_clock = 2.35
@@ -290,15 +352,21 @@ func _simulate(delta: float) -> void:
  var survived := false
  for id in peers:
   var player: Dictionary = peers[id]
-  player.wait = maxf(0,player.wait-delta)
+  player.wait = maxf(0.0, player.wait - delta)
+  player.signature_wait = maxf(0.0, player.signature_wait - delta)
+  player.guard = maxf(0.0, player.guard - delta)
   if player.hp > 0:
    var move: Vector2 = player.motion
    var at: Vector2 = player.at
    player.at = (at + move*219.0*delta).clamp(FENCE.position,FENCE.end)
    player.moving = move.length_squared() > .01
    if absf(move.x) > .03: player.face = signf(move.x)
-   if pulse and player.at.distance_to(FOE) < 154 and ward <= 0:
-    player.hp = maxi(0,player.hp-21)
+   if pulse and player.at.distance_to(FOE) < 154 and ward <= 0.0:
+    if player.guard > 0.0:
+     player.guard = 0.0
+     _cue.rpc("ward")
+    else:
+     player.hp = maxi(0, player.hp - 21)
   else:
    player.moving = false
   survived = survived or player.hp > 0
@@ -328,6 +396,8 @@ func _sync_avatars(data: Dictionary) -> void:
    var explorer := Actor.new()
    players.add_child(explorer)
    explorer.configure(_poses(["eclipse/explorer_idle","eclipse/explorer_run_a","eclipse/explorer_run_b"]),97)
+   explorer.set_directional(VisualArt.character("ranger", 4, 3), 97.0)
+   explorer.stride_rate = 20.0
    if id != 1: explorer.modulate = Color("#b7d5ff")
    explorer.position = data[id].at
    avatars[id] = explorer
@@ -340,7 +410,9 @@ func _sync_avatars(data: Dictionary) -> void:
    var info := _companion_data(form)
    if info.is_empty(): info = _companion_data("cindlet")
    companions[id].configure(_poses(info.sprites),info.height)
-   companions[id].hovering = form == "lanternmoth"
+   if form == "cindlet":
+    companions[id].set_creature_cycle(VisualArt.character("cindlet", 4, 2), float(info.height), VisualArt.character("cindlet_vertical", 4, 2))
+   companions[id].hovering = form in ["lanternmoth", "moonveil"]
    drawn_forms[id] = form
  monster.visible = ready_to_play and not won
 
@@ -357,6 +429,7 @@ func _move_avatars(delta: float) -> void:
    explorer.position = explorer.position.lerp(target,1.0-exp(-25.0*delta))
   explorer.walking = data.moving and ready_to_play and not won
   explorer.direction = data.face
+  explorer.look(data.motion)
   explorer.modulate.a = 1.0 if data.hp > 0 else .38
   var follow := explorer.position + Vector2(-data.face*42.0,12)
   companion.walking = companion.position.distance_squared_to(follow)>70.0
@@ -367,13 +440,27 @@ func _move_avatars(delta: float) -> void:
 func _refresh() -> void:
  var my_id := multiplayer.get_unique_id()
  address.visible = not ready_to_play
- var hp := int(peers.get(my_id,{}).get("hp",100))
+ var player: Dictionary = peers.get(my_id,{})
+ var hp := int(player.get("hp",100))
+ signature_tip.visible = ready_to_play and not won
+ panel.size.y = 143 if signature_tip.visible else 119
+ if signature_tip.visible:
+  var form: String = player.get("companion",active_partner)
+  var move: Dictionary = Signatures.MOVES[form]
+  var remaining := float(player.get("signature_wait",0.0))
+  signature_tip.text = "F · %s%s" % [move.name, "   (%ds)" % ceili(remaining) if remaining > 0.0 else ""]
+  signature_tip.modulate = Signatures.tint(_companion_data(form).element)
  status.text = "Hunt complete" if won else "Crystmole %d / 250   ·   Your HP %d" % [enemy_hp,hp] if ready_to_play else host_status
  tip.text = "WASD · Move     Space · Strike     E · Ward     R · Host replay" if ready_to_play else "Direct IP connection · 2 players"
 
 func _draw() -> void:
  if not ready_to_play or won:
   return
+ for cast in casts.values():
+  Signatures.draw_cast(self, cast.move.effect, cast.at, FOE, Signatures.tint(cast.element), cast.time)
+ for id in avatars:
+  if float(peers[id].guard) > 0.0:
+   draw_arc(avatars[id].position, 27.0, 0, TAU, 36, Signatures.tint("Stone"), 2, true)
  draw_circle(ALTAR,21.0,Color(0.23,0.73,0.88,0.18),true,-1,true)
  draw_arc(ALTAR,24.0,0,TAU,38,BLUE if ward > 0 else GOLD,2,true)
  draw_colored_polygon(PackedVector2Array([ALTAR+Vector2(0,-23),ALTAR+Vector2(10,-8),ALTAR+Vector2(0,1),ALTAR+Vector2(-10,-8)]),BLUE)

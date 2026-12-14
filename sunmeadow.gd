@@ -38,6 +38,7 @@ var notice_time := 0.0
 var next_ember := 0.0
 var impact_time := 0.0
 var impact_at := Vector2.ZERO
+var impact_tint := GOLD
 var show_campaign_exit := true
 var pending_strike: Tween
 var painted_map := Sprite2D.new()
@@ -58,6 +59,9 @@ var ally_label: Label
 var encounter_label: Label
 var journal: Panel
 var journal_text: Label
+var quest_panel: Panel
+var guide_button: Button
+var instructions_panel: Panel
 var heading_font := SystemFont.new()
 
 func _ready() -> void:
@@ -194,10 +198,10 @@ func _process(delta: float) -> void:
 	var motion := Vector2.ZERO if journal.visible else _motion()
 	if dodge_time > 0.0:
 		motion = dodge_direction
-	explorer.walking = motion != Vector2.ZERO
-	if absf(motion.x) > 0.05:
-		explorer.direction = signf(motion.x)
-	explorer.position = _clamp_field(explorer.position + motion * (465.0 if dodge_time > 0 else 225.0) * delta)
+	var origin := explorer.position
+	explorer.look(motion)
+	explorer.position = _advance_actor(origin, origin + motion * (465.0 if dodge_time > 0 else 225.0) * delta)
+	explorer.walking = explorer.position.distance_squared_to(origin) > 0.0225
 	if quest != Quest.MEET:
 		var goal := explorer.position + Vector2(-explorer.direction * 64, 9)
 		if quest == Quest.COMBAT and partner.strike_time > 0:
@@ -205,7 +209,7 @@ func _process(delta: float) -> void:
 		var difference := goal - partner.position
 		partner.walking = difference.length() > 11.0
 		if partner.walking:
-			partner.position = _clamp_field(partner.position.move_toward(goal, (570.0 if partner.strike_time > 0 else 255.0) * delta))
+			partner.position = _advance_actor(partner.position, partner.position.move_toward(goal, (570.0 if partner.strike_time > 0 else 255.0) * delta))
 		if absf(difference.x) > 12.0 and partner.strike_time <= 0:
 			partner.direction = signf(difference.x)
 	if partner_id == "cindlet" and partner.visible:
@@ -226,6 +230,9 @@ func _process(delta: float) -> void:
 			particle.velocity.y += 180.0 * delta
 	_update_hud()
 	queue_redraw()
+
+func _advance_actor(_from: Vector2, to: Vector2) -> Vector2:
+	return _clamp_field(to)
 
 func _clamp_field(point: Vector2) -> Vector2:
 	var result := point.clamp(FIELD.position, FIELD.end)
@@ -287,14 +294,20 @@ func _attack() -> void:
 func _land_hit() -> void:
 	if quest != Quest.COMBAT:
 		return
+	_damage_foe(_basic_power(), GOLD)
+
+func _basic_power() -> int:
+	return int(_species(partner_id).power) + mini(chapter, 5) * 2
+
+func _damage_foe(power: int, tint: Color) -> void:
 	var region := _region()
-	var power := int(_species(partner_id).power) + mini(chapter, 5) * 2
 	var min_hp := RECRUIT_THRESHOLD - 2 if region.recruit else 0
 	foe_hp = maxi(min_hp, foe_hp - power)
 	opponent.flash_time = 0.22
 	impact_at = opponent.position
+	impact_tint = tint
 	impact_time = 0.34
-	_burst(opponent.position - Vector2(0, 33), GOLD, 17)
+	_burst(opponent.position - Vector2(0, 33), tint, 17)
 	if foe_hp > 0:
 		return
 	if phase + 1 == region.phases.size():
@@ -343,11 +356,13 @@ func _tick_battle(delta: float) -> void:
 	var region := _region()
 	enemy_wait = maxf(1.20, float(region.seconds) - float(phase) * 0.12)
 	opponent.hit(explorer.position - opponent.position)
-	_burst(opponent.position - Vector2(0, 15), Color("#b783ff"), 21)
-	var from_center := explorer.position - opponent.position
+	_burst(_pulse_center(), _pulse_tint(), 21)
+	var from_center := explorer.position - _pulse_center()
 	var pulse_distance := Vector2(from_center.x, from_center.y / PULSE_HEIGHT_RATIO).length()
-	if pulse_distance > PULSE_RADIUS or dodge_time > 0.0:
-		_announce("Dodged the pulse.")
+	if pulse_distance > _pulse_radius() or pulse_distance < _pulse_inner() or dodge_time > 0.0:
+		_announce("Avoided the pulse.")
+		return
+	if _block_pulse():
 		return
 	ally_hp -= int(region.pulse) + phase * 2
 	partner.flash_time = 0.25
@@ -358,6 +373,21 @@ func _tick_battle(delta: float) -> void:
 	quest = Quest.EXPLORE
 	explorer.position = Vector2(620, 500)
 	_announce("Your partner needs a breath. Approach again to retry.")
+
+func _pulse_center() -> Vector2:
+	return opponent.position
+
+func _pulse_radius() -> float:
+	return PULSE_RADIUS
+
+func _pulse_inner() -> float:
+	return 0.0
+
+func _pulse_tint() -> Color:
+	return Color("#b783ff")
+
+func _block_pulse() -> bool:
+	return false
 
 func _burst(at: Vector2, tint: Color, count: int) -> void:
 	for i in count:
@@ -375,15 +405,17 @@ func _draw() -> void:
 		var opacity := (sin(time * 2.2 + i * 1.9) + 1.0) * 0.31
 		draw_circle(Vector2(x, y), 2.0 if i % 4 == 0 else 1.15, Color(1.0, 0.87, 0.55, opacity), true, -1.0, true)
 	if quest == Quest.COMBAT and enemy_wait > 0.0 and enemy_wait < 0.66 and not _can_recruit():
-		var warning := Color(0.82, 0.53, 1.0, 0.48 + (0.66 - enemy_wait) * 0.6)
-		draw_set_transform(opponent.position, 0, Vector2(1.0, PULSE_HEIGHT_RATIO))
-		draw_arc(Vector2.ZERO, PULSE_RADIUS, 0.0, TAU, 48, warning, 3.0, true)
+		var warning := Color(_pulse_tint(), 0.48 + (0.66 - enemy_wait) * 0.6)
+		draw_set_transform(_pulse_center(), 0, Vector2(1.0, PULSE_HEIGHT_RATIO))
+		draw_arc(Vector2.ZERO, _pulse_radius(), 0.0, TAU, 48, warning, 3.0, true)
+		if _pulse_inner() > 0.0:
+			draw_arc(Vector2.ZERO, _pulse_inner(), 0.0, TAU, 36, warning, 3.0, true)
 		draw_set_transform(Vector2.ZERO)
 	if impact_time > 0.0:
 		var progress := 1.0 - impact_time / 0.34
 		draw_set_transform(impact_at, 0, Vector2(1.0, 0.46))
-		draw_arc(Vector2.ZERO, 24.0 + progress * 115.0, 0, TAU, 44, Color(1.0, 0.58, 0.24, impact_time * 2.5), 3.0, true)
-		draw_arc(Vector2.ZERO, 12.0 + progress * 65.0, 0, TAU, 33, Color(1.0, 0.83, 0.46, impact_time * 1.8), 1.5, true)
+		draw_arc(Vector2.ZERO, 24.0 + progress * 115.0, 0, TAU, 44, Color(impact_tint, impact_time * 2.5), 3.0, true)
+		draw_arc(Vector2.ZERO, 12.0 + progress * 65.0, 0, TAU, 33, Color(impact_tint.lightened(0.35), impact_time * 1.8), 1.5, true)
 		draw_set_transform(Vector2.ZERO)
 	if partner.strike_time > 0.0:
 		var energy := sin(partner.strike_time / 0.30 * PI)
@@ -446,8 +478,9 @@ func _meter(parent: Node, at: Vector2, tint: Color) -> ProgressBar:
 
 func _build_hud() -> void:
 	var hud := CanvasLayer.new()
+	hud.layer = 3
 	add_child(hud)
-	var quest_panel := _panel(hud, Vector2(24, 22), Vector2(438, 107))
+	quest_panel = _panel(hud, Vector2(24, 22), Vector2(438, 107))
 	var rail := ColorRect.new()
 	rail.color = GOLD
 	rail.position = Vector2(18, 0)
@@ -457,7 +490,7 @@ func _build_hud() -> void:
 	_label(quest_panel, "WILDBOUND", Vector2(20, 10), Vector2(314, 29), 26, GOLD, true)
 	region_label = _label(quest_panel, "", Vector2(21, 45), Vector2(325, 23), 12, MINT)
 	objective_label = _label(quest_panel, "", Vector2(21, 70), Vector2(399, 31), 17, CREAM)
-	var guide_button := Button.new()
+	guide_button = Button.new()
 	guide_button.text = "Field Guide   [J]"
 	guide_button.position = Vector2(966, 25)
 	guide_button.size = Vector2(162, 44)
@@ -468,8 +501,8 @@ func _build_hud() -> void:
 	guide_button.add_theme_color_override("font_color", CREAM)
 	guide_button.pressed.connect(func(): journal.visible = not journal.visible)
 	hud.add_child(guide_button)
-	var instructions := _panel(hud, Vector2(274, 697), Vector2(604, 43))
-	hint = _label(instructions, "", Vector2(12, 0), Vector2(580, 42), 15, CREAM)
+	instructions_panel = _panel(hud, Vector2(274, 697), Vector2(604, 43))
+	hint = _label(instructions_panel, "", Vector2(12, 0), Vector2(580, 42), 15, CREAM)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast = _label(hud, "", Vector2(155, 653), Vector2(842, 32), 17, CREAM)
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -524,7 +557,7 @@ func _update_hud() -> void:
 			if not last and explorer.position.distance_to(Campaign.EXIT) <= 99.0:
 				help = "E  ·  Restore the Wildheart" if chapter == Campaign.FINALE else "E  ·  Continue the expedition"
 	hint.text = help
-	if journal.visible:
+	if journal.visible and journal_text.visible:
 		var lines := PackedStringArray()
 		for id in Campaign.SPECIES:
 			var info := _species(id)
