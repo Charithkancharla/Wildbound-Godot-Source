@@ -47,6 +47,18 @@ const GROVES := [
 	Vector2(2064,664), Vector2(2080,1116), Vector2(2240,778),
 ]
 
+const Wind = preload("res://scripts/wind.gd")
+var runner: Node2D
+var companion: Node2D
+var ground_fx := Wind.new()
+var leaves := Wind.new()
+
+func on_deck(at: Vector2) -> bool:
+	return field_mode and absf(at.y-CROSSING.y) <= 58 and absf(at.x-CROSSING.x) < 143
+
+func footfall(at: Vector2, heading: Vector2, wood: bool, stone: bool) -> void:
+	ground_fx.marks.append({"at":at,"heading":heading,"wood":wood,"rock":stone,"life":1.0})
+
 var scenery := Node2D.new()
 var air := MotionLayer.new()
 var props: Array[Texture2D] = []
@@ -103,6 +115,12 @@ func _ready() -> void:
 	air.z_as_relative = false
 	air.z_index = 2
 	air.terrain = self
+	leaves.canopy = true
+	for fx in [ground_fx, leaves]:
+		fx.z_as_relative = false
+		fx.z_index = 3 if fx == leaves else -1
+		fx.terrain = self
+		add_child(fx)
 
 func attach_to(depth_sort: Node2D) -> void:
 	if scenery.get_parent() == null:
@@ -127,6 +145,7 @@ func _reset(chapter: int, is_field: bool, is_haven: bool = false) -> void:
 	for child in scenery.get_children():
 		scenery.remove_child(child)
 		child.queue_free()
+	ground_fx.marks.clear()
 	air.clock = 0.0
 	show()
 	scenery.show()
@@ -180,6 +199,22 @@ func configure_trail(chapter: int) -> void:
 	_add_prop(CROSSING + Vector2(122, -58), 4, 91, true)
 	_seed_ground(320, SIZE)
 	_place_undergrowth()
+	for path in trails:
+		for i in range(2,path.size()-1,3):
+			var side := path[i].direction_to(path[i+1]).orthogonal()
+			var at := path[i] + side * rng.randf_range(32,70) * (1 if rng.randf()>0.5 else -1)
+			if not _in_channel(at,54) and biome in [0,1,3,4]:
+				_add_prop(at, 9 if biome in [0,3] else 6, rng.randf_range(24,50),false)
+	if bridge.visible:
+		var rail := Sprite2D.new()
+		rail.texture = bridge.texture
+		rail.region_enabled = true
+		var size := bridge.texture.get_size()
+		rail.region_rect = Rect2(0,size.y*0.81,size.x,size.y*0.19)
+		rail.scale = bridge.scale
+		rail.position = bridge.position + Vector2(0, 128*0.405)
+		rail.z_index = 1
+		scenery.add_child(rail)
 	queue_redraw()
 
 func configure_room(chapter: int, sanctuary: bool = false, cover := Vector2.ZERO) -> void:
@@ -267,6 +302,7 @@ func _add_prop(at: Vector2, kind: int, height: float, solid: bool) -> void:
 		var radius := Vector2(height * (0.13 if kind < 3 else 0.34), height * 0.105)
 		blockers.append(Rect2(at - radius - Vector2(8, 8), radius * 2.0 + Vector2(16, 16)))
 	var prop := MovingProp.new()
+	prop.terrain = self
 	prop.position = at
 	prop.height = height
 	prop.kind = kind
@@ -502,6 +538,8 @@ func _draw_court_details(center: Vector2) -> void:
 				draw_line(at, at + Vector2(38, 0), Color(tint, 0.26), 2, true)
 
 class MovingProp extends Node2D:
+	var terrain
+	var bend := 0.0
 	var height := 100.0
 	var kind := 0
 	var wave := 0.0
@@ -513,6 +551,7 @@ class MovingProp extends Node2D:
 
 	func _ready() -> void:
 		if picture != null:
+			sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 			sprite.texture = picture
 			sprite.centered = false
 			sprite.scale = Vector2.ONE * (height / picture.get_height())
@@ -529,7 +568,21 @@ class MovingProp extends Node2D:
 	func _process(delta: float) -> void:
 		wave += delta
 		if kind < 3 or kind in [6, 9, 10]:
-			sprite.rotation = sin(wave * 1.19) * (0.017 if height > 95.0 else 0.044)
+			var force := 0.0
+			var t: float = terrain.air.clock
+			var breeze := 0.65 * sin(t*2.3-position.x*0.014-position.y*0.006) + sin(wave*3.1)*0.35
+			if terrain.runner and height < 95:
+				for actor in [terrain.runner,terrain.companion]:
+					if not actor or not actor.visible: continue
+					var gap: Vector2 = position - actor.position
+					force += signf(gap.x) * (1 - smoothstep(2,44,gap.length())) * 0.84
+			bend = lerpf(bend,force,1-exp(-delta*13))
+			sprite.rotation = breeze * (0.038 if height > 95 else 0.19) + bend
+			sprite.scale.y = height / picture.get_height() * (1-0.28*absf(bend)) if picture else 1.0
+		if height > 90 and terrain.runner:
+			var offset: Vector2 = terrain.runner.position - position
+			var obstructs := offset.y < 0 and offset.y > -height and absf(offset.x)<height*0.39
+			modulate.a = move_toward(modulate.a,0.38 if obstructs else 1.0,delta*4.3)
 		if lantern != null:
 			lantern.energy = (0.82 if night else 0.46) + sin(wave * 5.1) * 0.07 + sin(wave * 10.3) * 0.045
 			queue_redraw()

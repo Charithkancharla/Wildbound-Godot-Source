@@ -32,6 +32,7 @@ var enemy_wait := 0.0
 var dodge_wait := 0.0
 var dodge_time := 0.0
 var recover_wait := 0.0
+var travel_velocity := Vector2.ZERO
 var dodge_direction := Vector2.RIGHT
 var particles: Array[Dictionary] = []
 var notice_time := 0.0
@@ -178,6 +179,11 @@ func _deploy(slot: int) -> void:
 	_save()
 	_update_hud()
 
+var strike_start := Vector2.ZERO
+
+func _movement_blocked() -> bool:
+	return false
+
 func _motion() -> Vector2:
 	var dx := float(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT))
 	dx -= float(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT))
@@ -199,19 +205,21 @@ func _process(delta: float) -> void:
 	if dodge_time > 0.0:
 		motion = dodge_direction
 	var origin := explorer.position
-	explorer.look(motion)
-	explorer.position = _advance_actor(origin, origin + motion * (465.0 if dodge_time > 0 else 225.0) * delta)
+	var pace := 105.0 if Input.is_physical_key_pressed(KEY_CTRL) else 225.0
+	var accel := 2900.0 if motion == Vector2.ZERO or motion.dot(travel_velocity) < 0 else 2120.0
+	travel_velocity = travel_velocity.move_toward(motion * pace, delta * accel)
+	if journal.visible or _movement_blocked():
+		travel_velocity = Vector2.ZERO
+	elif dodge_time > 0:
+		travel_velocity = motion * 465.0
+	explorer.position = _advance_actor(origin, origin + travel_velocity * delta)
+	explorer.look(explorer.position - origin if explorer.position != origin else motion)
 	explorer.walking = explorer.position.distance_squared_to(origin) > 0.0225
-	if quest != Quest.MEET:
-		var goal := explorer.position + Vector2(-explorer.direction * 64, 9)
-		if quest == Quest.COMBAT and partner.strike_time > 0:
-			goal = opponent.position - (opponent.position - partner.position).normalized() * 55
-		var difference := goal - partner.position
-		partner.walking = difference.length() > 11.0
-		if partner.walking:
-			partner.position = _advance_actor(partner.position, partner.position.move_toward(goal, (570.0 if partner.strike_time > 0 else 255.0) * delta))
-		if absf(difference.x) > 12.0 and partner.strike_time <= 0:
-			partner.direction = signf(difference.x)
+	if quest != Quest.MEET and partner.strike_time > 0:
+		var goal := opponent.position - partner.strike_direction * 47
+		var approach := 1.0 - smoothstep(0.14, 0.26, partner.strike_time)
+		partner.position = strike_start.lerp(goal, approach)
+		partner.walking = false
 	if partner_id == "cindlet" and partner.visible:
 		next_ember -= delta
 		if next_ember <= 0.0:
@@ -287,6 +295,7 @@ func _attack() -> void:
 	if quest != Quest.COMBAT or attack_wait > 0.0 or _can_recruit() or explorer.position.distance_to(opponent.position) > 182.0:
 		return
 	attack_wait = 0.64
+	strike_start = partner.position
 	partner.hit(opponent.position - partner.position)
 	pending_strike = create_tween()
 	pending_strike.tween_callback(_land_hit).set_delay(0.16)
@@ -356,6 +365,7 @@ func _tick_battle(delta: float) -> void:
 	var region := _region()
 	enemy_wait = maxf(1.20, float(region.seconds) - float(phase) * 0.12)
 	opponent.hit(explorer.position - opponent.position)
+	opponent.anticipation = 0.0
 	_burst(_pulse_center(), _pulse_tint(), 21)
 	var from_center := explorer.position - _pulse_center()
 	var pulse_distance := Vector2(from_center.x, from_center.y / PULSE_HEIGHT_RATIO).length()
@@ -364,7 +374,10 @@ func _tick_battle(delta: float) -> void:
 		return
 	if _block_pulse():
 		return
-	ally_hp -= int(region.pulse) + phase * 2
+	_take_hit(int(region.pulse) + phase * 2)
+
+func _take_hit(damage: int) -> void:
+	ally_hp -= damage
 	partner.flash_time = 0.25
 	if ally_hp > 0:
 		return
@@ -373,6 +386,9 @@ func _tick_battle(delta: float) -> void:
 	quest = Quest.EXPLORE
 	explorer.position = Vector2(620, 500)
 	_announce("Your partner needs a breath. Approach again to retry.")
+
+func _show_ring() -> bool:
+	return true
 
 func _pulse_center() -> Vector2:
 	return opponent.position
@@ -404,7 +420,7 @@ func _draw() -> void:
 		var y := 239.0 + fmod(i * 57.3, 433.0) + sin(time * 1.1 + i) * 16.0
 		var opacity := (sin(time * 2.2 + i * 1.9) + 1.0) * 0.31
 		draw_circle(Vector2(x, y), 2.0 if i % 4 == 0 else 1.15, Color(1.0, 0.87, 0.55, opacity), true, -1.0, true)
-	if quest == Quest.COMBAT and enemy_wait > 0.0 and enemy_wait < 0.66 and not _can_recruit():
+	if _show_ring() and quest == Quest.COMBAT and enemy_wait > 0.0 and enemy_wait < 0.66 and not _can_recruit():
 		var warning := Color(_pulse_tint(), 0.48 + (0.66 - enemy_wait) * 0.6)
 		draw_set_transform(_pulse_center(), 0, Vector2(1.0, PULSE_HEIGHT_RATIO))
 		draw_arc(Vector2.ZERO, _pulse_radius(), 0.0, TAU, 48, warning, 3.0, true)

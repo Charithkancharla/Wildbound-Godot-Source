@@ -23,12 +23,12 @@ void fragment() {
 	float wave = sin(site.y * 0.137 - t * 3.7 + site.x * 0.062 + sin(site.x * 0.085 + t) * 1.8);
 	float ripple = sin(site.y * 0.186 - t * 2.65 - site.x * 0.047 + cos(site.y * 0.073 + t));
 	vec2 refraction = vec2(wave * 0.024, ripple * 0.022);
-	vec3 stones = texture(streambed, p + refraction).rgb;
+	vec3 stones = texture(streambed, p + refraction - vec2(0.0,t*0.14)).rgb;
 	vec3 water = mix(deep_color, shallow_color, shore * 0.61);
 	water = mix(water, water * (0.52 + stones * 1.65), 0.33 + shore * 0.25);
 	float broken_light = sin(site.y * 0.038 + 2.7 * sin(site.x * 0.099) - t * 0.92);
 	float shine = smoothstep(0.66, 0.99, wave * 0.65 + ripple * 0.35) * smoothstep(0.14, 0.91, broken_light);
 	float foam = smoothstep(0.94, 1.012, local_x + broken_bank) * smoothstep(0.26, 0.83, ripple);
-	water += shallow_color * (shine * 0.135 + foam * 0.11);
+	water += shallow_color * (shine * 0.45 + foam * 0.44);
 	COLOR = vec4(water, (1.0 - smoothstep(0.93, 1.016, local_x + broken_bank)));
 }

@@ -1,14 +1,68 @@
-# Wildbound
+# Wildbound | First Bonds
 
-Wildbound is a 2D creature-collecting RPG for Godot 4.5. The Cinematic Edition adds realistic terrain, flowing water, environmental lighting, new scenery, and more detailed character sprites. Follow tracks through the wilderness, recruit Wildkin, and battle across eight story chapters, including the Crown Trial.
+Mira wakes to a silent valley. Choose a companion in Havenwood, then restore the Wildheart by befriending at least one Wildkin from each of five habitats. You can continue exploring after the story ends.
 
-## Run or import from GitHub
+## Play
 
-1. Open Godot 4.5.1 or newer in the 4.x series.
-2. In the Project Manager, choose **Import** and select **project.godot**.
-3. Press **F5** to play.
+- Windows x64 — Extract the complete ZIP. Run FirstBonds.exe with FirstBonds.pck beside it. This is an unsigned development build.
+- Godot 4.7.2 — Extract into a new folder, import project.godot, wait for the first import and press F5. No add-ons are required.
+- Browser — Use a desktop keyboard, mouse and WebGL 2. Click the game to recapture the mouse and press Esc to release it. Saves are local to the browser. Use the native version for two-player mode.
 
-To publish the source on GitHub, put the contents of this folder at the repository root. Clone or download the repository and import its project file on each computer. The art, sound, and scripts are included. Godot builds its import cache locally.
+## A first expedition
+
+Press E to advance Mira’s story. Press 1 to 4 to highlight Mosskit, Cindlet, Bubbryn or Pebblit. Press E to confirm. You can also click a card and the confirmation button. The other three companions can all be found in the wild.
+
+Follow the violet mushrooms north from Havenwood. Approach Shroomble and press E. Give your partner a command, watch both turns, then choose again. At or below 30% health, a wild creature will listen to Heartcall. Press E to bond. It joins your team immediately. Open T, select the companion and press E to deploy it.
+
+| Explore | Action |
+| --- | --- |
+| WASD, Shift | Move, hold Shift to run |
+| Mouse, left or right arrow | Turn the camera |
+| H | Greet your companion |
+| E | Challenge a nearby Wildkin, continue the story or dismiss the result |
+| T | View your team. Click a partner, or use arrows and E |
+| M | Track a species by clicking its name or map marker. The gold ring on the radar points to it |
+| 1–5 on the map | Travel to a camp you have visited. Locked destinations point you toward that region |
+| F2 | Open the earlier 2D campaign. Relaunch the game to return to the valley |
+
+| Command | Action |
+| --- | --- |
+| 1 or Space | Pounce |
+| 2 or F | Signature move. Use a different command to recharge |
+| 3 or Q | Shelter. Recover 26 HP and block the reply |
+| E or 4 | Heartcall. Guaranteed once an unowned species is calm |
+| T | Switch to any conscious partner. Health is tracked individually |
+| R | Withdraw between turns |
+
+All partners recover after a battle. Capturing a new Wildkin or winning practice with a species already on your team raises the active partner by one level, up to level 20. Each new level adds 3 health and 1 base power. A full team knockout sends you back to Havenwood with your collection intact.
+
+## Field notes
+
+| Habitat | Element | Wildkin | Strong against |
+| --- | --- | --- | --- |
+| Sunmeadow | Grove | Shroomble, Mosskit, Thistleskip, Lantern Moth | Stone |
+| Emberfall | Ember | Cindlet, Ashwing, Coalhorn, Sunplume | Grove |
+| Silverstream | Tide | Bubbryn, Brookwhisk, Ripplefin, Reedwing | Ember |
+| Stone Hollow | Stone | Pebblit, Crystmole, Stoneback, Cliffowl | Frost |
+| Frostveil | Frost | Rimehorn, Snowdrop, Glintwing, Driftpaw | Tide |
+
+The single-player 3D valley covers 130 by 105 world units before terrain and obstacles. The older Sunmeadow clearing measured 21 by 44. The map lists each species, habitat and signature move. A plus sign marks a bond. Your starter counts toward the five voices.
+
+## Project notes
+
+The main scene is grove/scene.tscn. See grove/atlas.gd for the roster and balance data, kin.gd and mushroom.gd for creature rigs, wood.gd for terrain and collision, play.gd for exploration and saving, duel.gd for turns and hud.gd for the interface. A fresh profile opens Mira’s story. The file user://first-bonds-v1.json autosaves your choice, collection, levels and location. The game also keeps the preceding save. Desktop and web saves are separate.
+
+The 2D campaign and co-op hunt use the existing systems and their own progression. The ten overlapping species transfer from 3D to the campaign on victory or F2. The other ten, their levels and the five-voice quest stay in 3D. Bonding with Shroomble clears the 2D opening. This build uses the Windwake project based on GitHub Cinematic Edition 18469f4. It excludes unpublished Living Trails changes.
+
+To run the valley test after importing the project, run the following from the project root.
+
+```sh
+godot --headless --fixed-fps 24 --script res://tests/grove_smoke.gd
+```
+
+## 2D campaign
+
+Hold Ctrl while moving to walk in this mode. Release it to run. In the campaign the Wildkin attacks on your command.
 
 ## Campaign controls
 

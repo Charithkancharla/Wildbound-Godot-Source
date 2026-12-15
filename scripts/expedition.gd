@@ -35,9 +35,17 @@ var cast_from := Vector2.ZERO
 var cast_to := Vector2.ZERO
 var aimed_pulse := Vector2.ZERO
 var pulse_locked := false
+const CHARGES := {"ashwing":"Cinder Dive", "brookwhisk":"River Break", "rimehorn":"Icebound Rush", "thistleskip":"Briar Leap"}
+var lane_origin := Vector2.ZERO
+var lane_end := Vector2.ZERO
+var lane_ready := false
+var lane_hit := false
+var rest_time := 0.0
 var signature_label: Label
 var partner_velocity := Vector2.ZERO
-var footstep := 0.0
+var lead := Vector2.ZERO
+var friend_time := 0.0
+var friend: Node2D
 var herd := Node2D.new()
 var enclosure: Panel
 var herd_list := VBoxContainer.new()
@@ -63,7 +71,7 @@ var signature_flash: ColorRect
 
 func _ready() -> void:
  show_campaign_exit = false
- get_window().title = "Wildbound | Cinematic Edition"
+ get_window().title = "Wildbound | Windwake"
  add_child(terrain)
  terrain.attach_to(world)
  world.add_child(wildlife)
@@ -72,7 +80,8 @@ func _ready() -> void:
  story_actor.hide()
  trail_camera.enabled = false
  trail_camera.position_smoothing_enabled = true
- trail_camera.position_smoothing_speed = 7.0
+ trail_camera.position_smoothing_speed = 9.0
+ trail_camera.zoom = Vector2.ONE * 1.35
  trail_camera.limit_left = 0
  trail_camera.limit_top = 0
  trail_camera.limit_right = int(TrailWorld.SIZE.x)
@@ -84,7 +93,9 @@ func _ready() -> void:
  add_child(sounds)
  super._ready()
  explorer.set_directional(VisualArt.character("ranger", 4, 3), 100.0)
- explorer.stride_rate = 20.0
+ explorer.rig.planted.connect(_on_footfall)
+ terrain.runner = explorer
+ terrain.companion = partner
  var keeper_path := "res://art/anime/rowan_field.png"
  if ResourceLoader.exists(keeper_path):
   var keeper_texture := load(keeper_path) as Texture2D
@@ -169,6 +180,9 @@ func _trail_site(site: int) -> Vector2:
  return TrailWorld.LOCATIONS[_field_index()][site]
 
 func _snap_trail_camera() -> void:
+ lead = Vector2.ZERO
+ travel_velocity = Vector2.ZERO
+ friend_time = 0.0
  footpath.clear()
  footpath.append(explorer.position)
  trail_camera.position = explorer.position
@@ -176,6 +190,8 @@ func _snap_trail_camera() -> void:
  trail_camera.force_update_scroll()
 
 func _activate_room(index: int, sanctuary: bool = false) -> void:
+ travel_velocity = Vector2.ZERO
+ friend_time = 0.0
  trail_camera.enabled = false
  get_viewport().canvas_transform = Transform2D.IDENTITY
  wildlife.hide()
@@ -268,6 +284,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
   atlas_panel.hide()
   return
  if atlas_panel.visible: return
+ if event.physical_keycode == KEY_H and not in_arena and not journal.visible:
+  _greet()
+  return
  if event.physical_keycode == KEY_C and not in_arena:
   if in_haven: _restore_trail_position()
   elif not roster.is_empty(): _open_haven()
@@ -318,13 +337,19 @@ func _interact() -> void:
    _announce("Rune active · next strike empowered.")
   return
  if _close_to(story_site, 78.0):
+  explorer.look(story_site - explorer.position)
+  explorer.rig.greet()
   _read_story("intro", _field_index())
   return
  if quest == Quest.MEET:
   super._interact()
-  if quest != Quest.MEET: sounds.play("recruit")
+  if quest != Quest.MEET:
+   sounds.play("recruit")
+   _greet()
   return
  if _close_to(_trail_site(0)):
+  explorer.look(_trail_site(0) - explorer.position)
+  explorer.rig.greet()
   var first_read := not _tracks_found()
   trail_log[str(_field_index())] = true
   if first_read:
@@ -351,6 +376,9 @@ func _interact() -> void:
    _announce("Follow the footprints to record this region's tracks.")
 
 func _reset_signatures() -> void:
+ lane_ready = false
+ rest_time = 0.0
+ partner.strike_time = 0.0
  target_effects.clear()
  signature_wait = 0.0
  guard_time = 0.0
@@ -400,6 +428,7 @@ func _cast_signature() -> void:
  signature_banner.show()
  sounds.play("gate", 1.23)
  if in_reach:
+  strike_start = partner.position
   partner.hit(opponent.position - partner.position)
  pending_strike = create_tween()
  pending_strike.tween_callback(_resolve_signature.bind(move, in_reach, source, phase)).set_delay(0.17)
@@ -462,6 +491,45 @@ func _dodge() -> void:
  super._dodge()
  if dodge_wait > before: sounds.play("dash")
 
+func _show_ring() -> bool:
+ return not CHARGES.has(wild_id)
+
+func _charge(dt: float) -> void:
+ enemy_wait -= dt
+ if enemy_wait > 0.72:
+  lane_ready = false
+  return
+ if not lane_ready:
+  lane_ready = true
+  lane_hit = false
+  lane_origin = opponent.position
+  var aim := lane_origin.direction_to(explorer.position)
+  if aim.is_zero_approx(): aim = Vector2.LEFT
+  lane_end = _clamp_field(lane_origin + aim * 210)
+  if _cover_blocks(lane_origin, lane_end):
+   var closest := Geometry2D.get_closest_point_to_segment(Wild.COVER, lane_origin, lane_end)
+   lane_end = closest.move_toward(lane_origin,42)
+  opponent.look(lane_end - lane_origin)
+  sounds.play("gate", 1.43)
+ if enemy_wait > 0.18: return
+ var source := opponent.position
+ var progress := clampf(1.0 - enemy_wait / 0.18,0,1)
+ opponent.position = lane_origin.lerp(lane_end, smoothstep(0,1,progress))
+ var contact := Geometry2D.get_closest_point_to_segment(explorer.position, source, opponent.position)
+ if not lane_hit and contact.distance_to(explorer.position) < 33:
+  lane_hit = true
+  if dodge_time <= 0 and not _block_pulse():
+   _take_hit(int(_region().pulse))
+   _burst(contact, _pulse_tint(),16)
+   sounds.play("impact")
+ if enemy_wait <= 0:
+  lane_ready = false
+  rest_time = 0.44
+  enemy_wait = float(_region().seconds)
+  wander_clock = 0.0
+  _burst(lane_end, _pulse_tint(),9)
+  sounds.play("dash",0.82)
+
 func _tick_battle(delta: float) -> void:
  signature_wait = maxf(0.0, signature_wait - delta)
  guard_time = maxf(0.0, guard_time - delta)
@@ -475,6 +543,10 @@ func _tick_battle(delta: float) -> void:
    return
  if _can_recruit(): return
  var clock_step := delta * (0.52 if target_effects.snare > 0.0 else 1.0)
+ rest_time = maxf(0, rest_time - delta)
+ if not _show_ring():
+  _charge(clock_step)
+  return
  if enemy_wait - clock_step < 0.66 and _boss_move().get("aimed", false) and not pulse_locked:
   aimed_pulse = explorer.position
   pulse_locked = true
@@ -531,6 +603,54 @@ func _clamp_field(point: Vector2) -> Vector2:
   else: at.y = Wild.COVER.y + (20.0 if offset.y>=0 else -20.0)
  return at
 
+func _movement_blocked() -> bool:
+ return atlas_panel.visible or narrative.visible
+
+func _greet() -> void:
+ if quest == Quest.MEET:
+  _announce("Press E near Cindlet to form a bond.")
+  return
+ if friend_time > 0.0 or in_arena: return
+ friend = partner
+ if in_haven:
+  var best := INF
+  for actor in herd.get_children():
+   var distance := explorer.position.distance_to(actor.position)
+   if distance < best:
+    best = distance
+    friend = actor
+ if explorer.position.distance_to(friend.position) > 155:
+  _announce("Move closer to greet your Wildkin.")
+  return
+ friend_time = 1.25
+ partner_velocity = Vector2.ZERO
+ travel_velocity = Vector2.ZERO
+ explorer.look(Vector2.RIGHT if friend.position.x >= explorer.position.x else Vector2.LEFT)
+
+func _visit(delta: float) -> void:
+ if _motion() != Vector2.ZERO or not is_instance_valid(friend):
+  friend_time = 0
+  return
+ var here := explorer.position + Vector2(explorer.direction * 45, 7)
+ var step: Vector2 = _advance_actor(friend.position, friend.position.move_toward(here, 205 * delta))
+ friend.walking = step.distance_to(friend.position) > 0.1
+ friend.position = step
+ friend.look(explorer.position - step)
+ var before := friend_time
+ friend_time = maxf(0, friend_time - delta)
+ if before > 0.78 and friend_time <= 0.78:
+  explorer.rig.greet()
+  friend.acknowledge = 0.66
+  _burst(step - Vector2(0, 33), GOLD, 9)
+  sounds.play("ward", 1.36)
+
+func _on_footfall(offset: Vector2) -> void:
+ var at := explorer.position + offset
+ var wood := terrain.on_deck(at)
+ var stone := not terrain.field_mode or terrain.biome in [1,4,5]
+ sounds.play("wood_step" if wood else "stone_step" if stone else "grass_step", randf_range(.93, 1.07))
+ terrain.footfall(at, explorer.heading, wood, stone)
+
 func _motion() -> Vector2:
  return Vector2.ZERO if atlas_panel.visible or narrative.visible else super._motion()
 
@@ -542,27 +662,34 @@ func _process(delta: float) -> void:
  signature_flash.color.a = move_toward(signature_flash.color.a, 0.0, delta * 1.4)
  var previous := partner.position
  super._process(delta)
- if quest != Quest.MEET and partner.strike_time <= 0.0 and not in_haven:
+ if friend_time > 0:
+  _visit(delta)
+ elif quest != Quest.MEET and partner.strike_time <= 0.0 and not in_haven:
   var goal := explorer.position + Vector2(-explorer.direction * 57, 12) if in_arena else _trail_follow_target()
   var gap := goal - previous
   var wanted := gap.normalized() * minf(268.0, maxf(0.0, (gap.length() - 10.0) * 7.0))
   partner_velocity = partner_velocity.move_toward(wanted, delta * 1120.0)
   partner.position = _advance_actor(previous, previous + partner_velocity * delta)
-  partner.walking = partner.position.distance_squared_to(previous) > 0.025
+  partner.walking = partner.position.distance_to(previous) > delta * 13
   if partner.walking:
    partner.look(partner.position - previous)
+  elif in_arena:
+   partner.look(opponent.position - partner.position)
+  elif not explorer.walking and explorer.rig.idle_time > 0.45:
+   partner.look(explorer.position - partner.position)
  if trail_camera.enabled:
-  trail_camera.position = explorer.position
+  var wanted_lead := explorer.heading * 72 if explorer.walking else Vector2.ZERO
+  lead = lead.lerp(wanted_lead, 1.0 - exp(-delta * 4.8))
+  trail_camera.position = explorer.position + lead - Vector2(0, 26)
   _animate_wildlife(delta)
- if explorer.walking:
-  footstep -= delta
-  if footstep <= 0.0:
-   var on_bridge := not in_arena and not in_haven and absf(explorer.position.y - TrailWorld.CROSSING.y) < 56.0 and absf(explorer.position.x - TrailWorld.CROSSING.x) < 132.0
-   sounds.play("stone_step" if in_arena or on_bridge else "grass_step", randf_range(.87, 1.12))
-   footstep=.32
- else:
-  footstep=.08
- if in_arena and quest == Quest.COMBAT and not journal.visible and not _can_recruit() and enemy_wait > .72:
+ if in_arena:
+  if opponent.strike_time <= 0 and not lane_ready and rest_time <= 0:
+   opponent.look(explorer.position - opponent.position)
+  if not explorer.walking and quest == Quest.COMBAT:
+   explorer.look(opponent.position - explorer.position)
+  opponent.anticipation = (1.0-smoothstep(0.12, 0.62, enemy_wait)) if quest == Quest.COMBAT and not _can_recruit() else 0.0
+  if lane_ready: opponent.anticipation *= smoothstep(0.10,0.20,enemy_wait)
+ if in_arena and quest == Quest.COMBAT and not journal.visible and not _can_recruit() and enemy_wait > .72 and rest_time <= 0.0:
   wander_clock -= delta
   if wander_clock <= 0.0:
    wander_clock=randf_range(.85,1.6)
@@ -574,19 +701,28 @@ func _process(delta: float) -> void:
   opponent.walking=d.length()>7
   var stride := (47.0 + phase * 14.0) * (0.52 if target_effects.snare > 0.0 else 1.0)
   opponent.position = opponent.position.move_toward(wander_goal, delta * stride)
-  if absf(d.x)>8: opponent.direction=signf(d.x)
+
  else:
   opponent.walking=false
  if in_haven:
   for actor in herd.get_children():
-   var origin: Vector2 = actor.get_meta("pen_point")
+   if friend_time > 0 and actor == friend: continue
    var i := actor.get_index()
-   var beat := time * (0.34 + (i % 4) * 0.06) + i * 1.91
-   var destination := origin + Vector2(sin(beat) * 24.0, cos(beat * 1.36) * 14.0)
+   var origin: Vector2 = actor.get_meta("pen_point")
+   var beat := time * (0.39 + (i % 4) * 0.09) + i * 1.91
+   var destination := origin + Vector2(sin(beat) * 58, cos(beat * 1.36) * 32)
    var before: Vector2 = actor.position
-   actor.position = before.move_toward(destination, delta * 35.0)
-   actor.walking = actor.position.distance_to(before) > delta * 4.0
-   if actor.walking: actor.look(actor.position - before)
+   var toward := explorer.position - before
+   if toward.length() < 119.0:
+    actor.look(toward)
+    destination = explorer.position - toward.normalized() * (67.0 + 9 * (i % 3))
+   for neighbor in herd.get_children():
+    if neighbor == actor: continue
+    var apart: Vector2 = before - neighbor.position
+    if apart.length() < 64: destination += apart.normalized() * (64 - apart.length()) * 2.5
+   actor.position = before.move_toward(destination.clamp(Vector2(100,356),Vector2(806,667)), delta * (43.0 + (i%3)*8))
+   actor.walking = actor.position.distance_to(before) > delta * 6.0
+   if actor.walking and toward.length() > 120: actor.look(actor.position - before)
 
 func _trail_follow_target() -> Vector2:
  if footpath.is_empty() or explorer.position.distance_to(footpath.back()) > 11.0:
@@ -642,10 +778,15 @@ func _animate_wildlife(delta: float = 0.016) -> void:
   actor.visible = actor.modulate.a > 0.01
   var turn := time * (0.72 + slot * 0.10) + slot
   var at := den + Vector2(cos(turn) * 49.0, sin(turn * 1.1) * 27.0)
+  if distance < 103:
+   var alert := den + den.direction_to(explorer.position) * 24.0
+   at = at.lerp(alert,1.0-smoothstep(54,103,distance))
   var before: Vector2 = actor.position
-  actor.position = at if terrain.can_walk(at) else den
+  var goal := at if terrain.can_walk(at) else den
+  actor.position = goal if before == Vector2.ZERO else before.move_toward(goal,delta*75)
   var locomotion: Vector2 = actor.position - before
-  if locomotion.length_squared() > 0.025: actor.look(locomotion)
+  if distance < 103: actor.look(explorer.position - actor.position)
+  elif locomotion.length_squared() > 0.025: actor.look(locomotion)
   actor.walking = actor.visible and locomotion.length_squared() > 0.025
   var species_id := str(actor.get_meta("species_id"))
   if distance < 125.0 and not seen.has(species_id):
@@ -777,6 +918,7 @@ func _open_haven() -> void:
  _populate_haven()
 
 func _populate_haven() -> void:
+ friend_time = 0
  for child in herd.get_children(): herd.remove_child(child); child.queue_free()
  for row in herd_list.get_children(): herd_list.remove_child(row); row.queue_free()
  for id in roster:
@@ -788,7 +930,8 @@ func _populate_haven() -> void:
   if id == "cindlet":
    actor.set_creature_cycle(VisualArt.character("cindlet", 4, 2), minf(85, info.height), VisualArt.character("cindlet_vertical", 4, 2))
   actor.hovering = id in ["lanternmoth", "moonveil"]
-  actor.position = Vector2(299 + (slot % 5) * 109, 406 + floori(slot / 5.0) * 68)
+  actor.position = Vector2(155 + ((slot * 3 + 1) % 5) * 142 + sin(slot * 23.0)*31, 376 + (slot % 4) * 84 + cos(slot * 12.7)*23)
+  actor.phase = slot * 2.39
   actor.set_meta("pen_point", actor.position)
   actor.direction=1 if slot%2==0 else -1
   var row := HBoxContainer.new()
@@ -901,7 +1044,7 @@ func _update_hud() -> void:
  if in_haven:
   region_label.text="MOONWELL SANCTUARY"
   objective_label.text="Choose a partner for your next battle."
-  hint.text="C / E  ·  Return to the trail"
+  hint.text="H · Greet nearest Wildkin       C / E · Return to the trail"
   battle.hide()
  elif quest == Quest.MEET:
   objective_label.text = "Find Keeper Rowan or bond with Cindlet."
@@ -915,7 +1058,7 @@ func _update_hud() -> void:
   else:
    objective_label.text="Follow the Wildkin tracks." if not _tracks_found() and not cleared else "The east gate is open."
   if revisit < 0: region_label.text = ("%s  /  %s" % [Campaign.CHAPTERS[chapter].region, Story.record(chapter).title]).to_upper()
-  hint.text="WASD · Move   T · Story   M · Atlas   C · Sanctuary   N · Co-op"
+  hint.text="Ctrl · Walk   H · Greet   T · Story   M · Atlas   C · Sanctuary   N · Co-op"
   if _close_to(story_site, 78.0): hint.text = "E · " + str(Story.record(_field_index()).site)
   elif _close_to(_trail_site(0)): hint.text="E · Examine tracks"
   elif _close_to(_trail_site(1)) or _close_to(_trail_site(2)): hint.text="E · Investigate the rustling den"
@@ -936,6 +1079,7 @@ func _update_hud() -> void:
    var readiness := "  %ds" % ceili(signature_wait) if signature_wait > 0.0 else "  [F]"
    signature_label.text = str(move.name) + readiness
    signature_label.modulate = Signatures.tint(_species(partner_id).element)
+   if lane_ready: encounter_label.text = CHARGES.get(wild_id, "Charge")
    var boss := _boss_move()
    if enemy_wait < 0.66 and not boss.is_empty() and not _can_recruit():
     encounter_label.text = str(boss.name)
@@ -970,6 +1114,17 @@ func _draw() -> void:
   if revisit>=0 or chapter<Campaign.CHAPTERS.size()-1 or not cleared:
    _marker(_trail_site(3),GOLD if revisit >= 0 or cleared or _tracks_found() else Color("#677784"),"East gate")
  elif quest == Quest.COMBAT:
+  if lane_ready and not _can_recruit():
+   var axis := lane_origin.direction_to(lane_end)
+   var n := axis.orthogonal()
+   var ink := _pulse_tint().lightened(0.22)
+   if lane_end.distance_to(lane_origin) > 1.0:
+    draw_colored_polygon([lane_origin-33*n,lane_origin+33*n,lane_end+33*n,lane_end-33*n],Color(ink,0.18))
+    for edge in [-32,32]:
+     draw_line(lane_origin+n*edge,lane_end+n*edge,Color(ink,0.88),2.0,true)
+    for step in range(1,4):
+     var center := lane_origin.lerp(lane_end, step*0.23+0.09*fposmod(time*4.2,1))
+     draw_polyline([center-10*axis-9*n,center,center-10*axis+9*n],ink,2.8,true)
   if cast_time > 0.0:
    Signatures.draw_cast(self, cast_move.effect, cast_from, cast_to, Signatures.tint(_species(partner_id).element), cast_time)
   if guard_time > 0.0:
